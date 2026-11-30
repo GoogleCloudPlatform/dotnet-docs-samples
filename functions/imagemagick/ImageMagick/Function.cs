@@ -112,47 +112,91 @@ public class Function : ICloudEventFunction<StorageObjectData>
     /// </summary>
     private async Task BlurImageAsync(StorageObjectData data, CancellationToken cancellationToken)
     {
-        // Download image
         string originalImageFile = Path.GetTempFileName();
-        using (Stream output = File.Create(originalImageFile))
-        {
-            await _storageClient.DownloadObjectAsync(data.Bucket, data.Name, output, cancellationToken: cancellationToken);
-        }
-
-        // Construct the ImageMagick command
         string blurredImageFile = Path.GetTempFileName();
-        // Command-line arguments for ImageMagick.
-        // Paths are wrapped in quotes in case they contain spaces.
-        string arguments = $"\"{originalImageFile}\" -blur 0x8, \"{blurredImageFile}\"";
-
-        // Run the ImageMagick command line tool ("convert").
-        Process process = Process.Start("convert", arguments);
-        // Process doesn't expose a way of asynchronously waiting for completion.
-        // See https://stackoverflow.com/questions/470256 for examples of how
-        // this can be achieved using events, but for the sake of brevity,
-        // this sample just waits synchronously.
-        process.WaitForExit();
-
-        // If ImageMagick failed, log the error but complete normally to avoid retrying.
-        if (process.ExitCode != 0)
+        try
         {
-            _logger.LogError("ImageMagick exited with code {exitCode}", process.ExitCode);
-            return;
+            // Pin Generation to match the object revision analyzed by Vision API.
+            using (Stream output = File.Create(originalImageFile))
+            {
+                await _storageClient.DownloadObjectAsync(
+                    data.Bucket,
+                    data.Name,
+                    output,
+                    new DownloadObjectOptions { Generation = data.Generation > 0 ? data.Generation : null },
+                    cancellationToken);
+            }
+
+            // Pin safe raster coders so ImageMagick cannot invoke SVG/MSL/MVG scripting coders.
+            string coder = DetectRasterFormat(originalImageFile);
+            if (coder is null)
+            {
+                _logger.LogError("Object {name} is not a supported raster image; skipping.", data.Name);
+                return;
+            }
+
+            var startInfo = new ProcessStartInfo("convert")
+            {
+                ArgumentList = { $"{coder}:{originalImageFile}", "-blur", "0x8", $"png:{blurredImageFile}" }
+            };
+            Process process = Process.Start(startInfo);
+            // Process doesn't expose a way of asynchronously waiting for completion.
+            // See https://stackoverflow.com/questions/470256 for examples of how
+            // this can be achieved using events, but for the sake of brevity,
+            // this sample just waits synchronously.
+            process.WaitForExit();
+
+            // If ImageMagick failed, log the error but complete normally to avoid retrying.
+            if (process.ExitCode != 0)
+            {
+                _logger.LogError("ImageMagick exited with code {exitCode}", process.ExitCode);
+                return;
+            }
+
+            using (Stream input = File.OpenRead(blurredImageFile))
+            {
+                await _storageClient.UploadObjectAsync(
+                    s_blurredBucketName, data.Name, "image/png", input, cancellationToken: cancellationToken);
+            }
+
+            string uri = $"gs://{s_blurredBucketName}/{data.Name}";
+            _logger.LogInformation("Blurred image uploaded to: {uri}", uri);
+        }
+        finally
+        {
+            File.Delete(originalImageFile);
+            File.Delete(blurredImageFile);
+        }
+    }
+
+    private static string DetectRasterFormat(string path)
+    {
+        byte[] header = new byte[12];
+        int bytesRead;
+        using (FileStream stream = File.OpenRead(path))
+        {
+            bytesRead = stream.Read(header, 0, header.Length);
         }
 
-        // Upload image to blurred bucket.
-        using (Stream input = File.OpenRead(blurredImageFile))
+        if (bytesRead >= 3 && header[0] == 0xFF && header[1] == 0xD8 && header[2] == 0xFF)
         {
-            await _storageClient.UploadObjectAsync(
-                s_blurredBucketName, data.Name, data.ContentType, input, cancellationToken: cancellationToken);
+            return "jpeg";
         }
-
-        string uri = $"gs://{s_blurredBucketName}/{data.Name}";
-        _logger.LogInformation("Blurred image uploaded to: {uri}", uri);
-
-        // Remove images from the file system.
-        File.Delete(originalImageFile);
-        File.Delete(blurredImageFile);
+        if (bytesRead >= 8 && header[0] == 0x89 && header[1] == 0x50 && header[2] == 0x4E && header[3] == 0x47)
+        {
+            return "png";
+        }
+        if (bytesRead >= 6 && header[0] == 0x47 && header[1] == 0x49 && header[2] == 0x46 && header[3] == 0x38)
+        {
+            return "gif";
+        }
+        if (bytesRead >= 12
+            && header[0] == 0x52 && header[1] == 0x49 && header[2] == 0x46 && header[3] == 0x46
+            && header[8] == 0x57 && header[9] == 0x45 && header[10] == 0x42 && header[11] == 0x50)
+        {
+            return "webp";
+        }
+        return null;
     }
     // [END functions_imagemagick_blur]
     // [START functions_imagemagick_setup]
