@@ -17,6 +17,7 @@ using Google.Cloud.Functions.Framework;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Primitives;
+using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Net;
@@ -43,28 +44,53 @@ public class Function : IHttpFunction
         }
 
         // This code will process each file uploaded.
-        string tempDirectory = Path.GetTempPath();
+        string tempDirectory = Path.GetFullPath(Path.GetTempPath());
+        string normalizedTempRoot =
+            tempDirectory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
+            + Path.DirectorySeparatorChar;
         foreach (IFormFile file in request.Form.Files)
         {
             if (string.IsNullOrEmpty(file.FileName))
             {
                 continue;
             }
-            _logger.LogInformation("Processed file: {file}", file.FileName);
+            string safeFilename = Path.GetFileName(file.FileName.Replace('\\', '/'));
+            if (string.IsNullOrEmpty(safeFilename) || safeFilename == "." || safeFilename == "..")
+            {
+                response.StatusCode = (int) HttpStatusCode.BadRequest;
+                return;
+            }
+
+            string outputPath = Path.GetFullPath(Path.Combine(tempDirectory, safeFilename));
+            if (!outputPath.StartsWith(normalizedTempRoot, StringComparison.Ordinal))
+            {
+                response.StatusCode = (int) HttpStatusCode.BadRequest;
+                return;
+            }
+
+            _logger.LogInformation("Processed file: {file}", safeFilename);
 
             // Note: GCF's temp directory is an in-memory file system
             // Thus, any files in it must fit in the instance's memory.
-            string outputPath = Path.Combine(tempDirectory, file.FileName);
 
             // Note: files saved to a GCF instance itself may not persist across executions.
             // Persistent files should be stored elsewhere, e.g. a Cloud Storage bucket.
-            using (FileStream output = File.Create(outputPath))
+            try
             {
-                await file.CopyToAsync(output, context.RequestAborted);
-            }
+                using (FileStream output = File.Create(outputPath))
+                {
+                    await file.CopyToAsync(output, context.RequestAborted);
+                }
 
-            // TODO(developer): process saved files here
-            File.Delete(outputPath);
+                // TODO(developer): process saved files here
+            }
+            finally
+            {
+                if (File.Exists(outputPath))
+                {
+                    File.Delete(outputPath);
+                }
+            }
         }
 
         // This code will process other form fields.

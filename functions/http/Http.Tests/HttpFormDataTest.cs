@@ -16,6 +16,7 @@ using Google.Cloud.Functions.Testing;
 using Microsoft.Extensions.Logging;
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Net;
 using System.Net.Http;
@@ -74,5 +75,64 @@ public class HttpFormDataTest : FunctionTestBase<HttpFormData.Function>
     {
         await ExecuteHttpRequestAsync(new HttpRequestMessage(HttpMethod.Get, "uri"),
             response => Assert.Equal(HttpStatusCode.MethodNotAllowed, response.StatusCode));
+    }
+
+    [Theory]
+    [InlineData("../../canary.txt", "canary.txt")]
+    [InlineData("..\\..\\canary.txt", "canary.txt")]
+    [InlineData("/opt/victim/canary.txt", "canary.txt")]
+    public async Task PathTraversalStrippedToTempDirectory(string rawFilename, string expectedBasename)
+    {
+        string canaryDir = Directory.CreateTempSubdirectory("httpformdata-canary-").FullName;
+        string canaryPath = Path.Combine(canaryDir, "canary.txt");
+        await File.WriteAllTextAsync(canaryPath, "original");
+        try
+        {
+            var content = new MultipartFormDataContent
+            {
+                { new StringContent("attacker"), "file", rawFilename }
+            };
+            var request = new HttpRequestMessage
+            {
+                Method = HttpMethod.Post,
+                RequestUri = new Uri("uri", UriKind.Relative),
+                Content = content
+            };
+            await ExecuteHttpRequestAsync(request,
+                response => Assert.Equal(HttpStatusCode.OK, response.StatusCode));
+
+            Assert.True(File.Exists(canaryPath));
+            Assert.Equal("original", await File.ReadAllTextAsync(canaryPath));
+
+            var logEntry = Assert.Single(GetFunctionLogEntries());
+            Assert.Equal($"Processed file: {expectedBasename}", logEntry.Message);
+        }
+        finally
+        {
+            if (Directory.Exists(canaryDir))
+            {
+                Directory.Delete(canaryDir, recursive: true);
+            }
+        }
+    }
+
+    [Theory]
+    [InlineData("..")]
+    [InlineData(".")]
+    [InlineData("../../")]
+    public async Task InvalidFilenamesReturnBadRequest(string rawFilename)
+    {
+        var content = new MultipartFormDataContent
+        {
+            { new StringContent("attacker"), "file", rawFilename }
+        };
+        var request = new HttpRequestMessage
+        {
+            Method = HttpMethod.Post,
+            RequestUri = new Uri("uri", UriKind.Relative),
+            Content = content
+        };
+        await ExecuteHttpRequestAsync(request,
+            response => Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode));
     }
 }
