@@ -83,14 +83,36 @@ public class HttpFormDataTest : FunctionTestBase<HttpFormData.Function>
     [InlineData("/opt/victim/canary.txt", "canary.txt")]
     public async Task PathTraversalStrippedToTempDirectory(string rawFilename, string expectedBasename)
     {
+        var content = new MultipartFormDataContent
+        {
+            { new StringContent("attacker"), "file", rawFilename }
+        };
+        var request = new HttpRequestMessage
+        {
+            Method = HttpMethod.Post,
+            RequestUri = new Uri("uri", UriKind.Relative),
+            Content = content
+        };
+        await ExecuteHttpRequestAsync(request,
+            response => Assert.Equal(HttpStatusCode.OK, response.StatusCode));
+
+        var logEntry = Assert.Single(GetFunctionLogEntries());
+        Assert.Equal($"Processed file: {expectedBasename}", logEntry.Message);
+    }
+
+    [Fact]
+    public async Task PathTraversalPreventsFileOverwriting()
+    {
+        string tempDir = Path.GetFullPath(Path.GetTempPath());
         string canaryDir = Directory.CreateTempSubdirectory("httpformdata-canary-").FullName;
         string canaryPath = Path.Combine(canaryDir, "canary.txt");
         await File.WriteAllTextAsync(canaryPath, "original");
         try
         {
+            string relativePath = Path.GetRelativePath(tempDir, canaryPath);
             var content = new MultipartFormDataContent
             {
-                { new StringContent("attacker"), "file", rawFilename }
+                { new StringContent("attacker"), "file", relativePath }
             };
             var request = new HttpRequestMessage
             {
@@ -103,9 +125,6 @@ public class HttpFormDataTest : FunctionTestBase<HttpFormData.Function>
 
             Assert.True(File.Exists(canaryPath));
             Assert.Equal("original", await File.ReadAllTextAsync(canaryPath));
-
-            var logEntry = Assert.Single(GetFunctionLogEntries());
-            Assert.Equal($"Processed file: {expectedBasename}", logEntry.Message);
         }
         finally
         {
