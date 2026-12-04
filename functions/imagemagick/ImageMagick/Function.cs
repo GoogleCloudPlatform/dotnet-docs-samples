@@ -139,12 +139,13 @@ public class Function : ICloudEventFunction<StorageObjectData>
             {
                 ArgumentList = { $"{coder}:{originalImageFile}", "-blur", "0x8", $"png:{blurredImageFile}" }
             };
-            Process process = Process.Start(startInfo);
-            // Process doesn't expose a way of asynchronously waiting for completion.
-            // See https://stackoverflow.com/questions/470256 for examples of how
-            // this can be achieved using events, but for the sake of brevity,
-            // this sample just waits synchronously.
-            process.WaitForExit();
+            using Process process = Process.Start(startInfo);
+            if (process is null)
+            {
+                _logger.LogError("Failed to start ImageMagick process.");
+                return;
+            }
+            await process.WaitForExitAsync(cancellationToken);
 
             // If ImageMagick failed, log the error but complete normally to avoid retrying.
             if (process.ExitCode != 0)
