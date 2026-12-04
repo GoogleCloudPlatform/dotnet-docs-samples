@@ -55,7 +55,10 @@ public class Function : IHttpFunction
                 continue;
             }
             string safeFilename = Path.GetFileName(file.FileName.Replace('\\', '/'));
-            if (string.IsNullOrEmpty(safeFilename) || safeFilename == "." || safeFilename == "..")
+            if (string.IsNullOrEmpty(safeFilename)
+                || safeFilename == "."
+                || safeFilename == ".."
+                || safeFilename.IndexOfAny(Path.GetInvalidFileNameChars()) != -1)
             {
                 response.StatusCode = (int) HttpStatusCode.BadRequest;
                 return;
@@ -86,9 +89,16 @@ public class Function : IHttpFunction
             }
             finally
             {
-                if (File.Exists(outputPath))
+                try
                 {
-                    File.Delete(outputPath);
+                    if (File.Exists(outputPath))
+                    {
+                        File.Delete(outputPath);
+                    }
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogError(ex, "Failed to delete temporary file {Path}", outputPath);
                 }
             }
         }
