@@ -2,12 +2,7 @@
 
 A sample demonstrating how to create traces using the ASP.NET Core and Google Cloud Stackdriver Trace.
 
-This sample requires [.NET Core 2.0](
-    https://www.microsoft.com/net/core) or later.  That means using
-[Visual Studio 2017](
-    https://www.visualstudio.com/), or the command line.  Visual Studio 2015 users
-can use [this older sample](
-    https://github.com/GoogleCloudPlatform/dotnet-docs-samples/tree/vs2015/trace/api).
+Install the [.NET 8 SDK](https://dotnet.microsoft.com/download/dotnet/8.0) to build the sample from the command line.
 
 ## Build and Run
 
@@ -58,8 +53,8 @@ Cloud Platform Console.
 
 ```psm1
 PS > dotnet restore
-PS > dotnet publish
-PS > gcloud beta app deploy .\bin\Debug\netcoreapp2.0\publish\app.yaml
+PS > dotnet publish -o ./publish
+PS > gcloud beta app deploy .\publish\app.yaml
 ```
 
 ### ![Visual Studio](../../appengine/flexible/.resources/visual-studio.png)Using Visual Studio
