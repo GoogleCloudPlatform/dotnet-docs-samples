@@ -18,6 +18,8 @@ using Google.Cloud.SecretManager.V1;
 using Google.Protobuf;
 using Google.Protobuf.WellKnownTypes;
 using System;
+using System.Collections.Generic;
+using System.Threading.Tasks;
 using System.Text;
 using Xunit;
 
@@ -143,45 +145,57 @@ public class SecretManagerFixture : IDisposable, ICollectionFixture<SecretManage
         Client.DisableSecretVersion(version.SecretVersionName);
     }
 
-    public static void CleanupStaleTestTagKeys(string projectId, int maxToDelete = 5)
+    public static void CleanupStaleTestTagKeys(string projectId, int maxToDelete = 50)
     {
         TagKeysClient tagKeysClient = TagKeysClient.Create();
         TagValuesClient tagValuesClient = TagValuesClient.Create();
         DateTimeOffset cutoff = DateTimeOffset.UtcNow.AddHours(-2);
-        DateTimeOffset deadline = DateTimeOffset.UtcNow.AddSeconds(30);
-        int deleted = 0;
-        int attempted = 0;
 
         try
         {
+            var staleKeys = new List<TagKey>();
             foreach (TagKey tagKey in tagKeysClient.ListTagKeys(new ListTagKeysRequest { Parent = $"projects/{projectId}" }))
             {
-                if (deleted >= maxToDelete || attempted >= 15 || DateTimeOffset.UtcNow >= deadline)
+                if (staleKeys.Count >= maxToDelete)
                 {
                     break;
                 }
-                if (!tagKey.ShortName.StartsWith("test-key-", StringComparison.Ordinal) ||
-                    tagKey.CreateTime == null ||
-                    tagKey.CreateTime.ToDateTimeOffset() >= cutoff)
+                if (tagKey.ShortName.StartsWith("test-key-", StringComparison.Ordinal) &&
+                    tagKey.CreateTime != null &&
+                    tagKey.CreateTime.ToDateTimeOffset() < cutoff)
                 {
-                    continue;
-                }
-
-                attempted++;
-                try
-                {
-                    foreach (TagValue tagValue in tagValuesClient.ListTagValues(new ListTagValuesRequest { Parent = tagKey.Name }))
-                    {
-                        tagValuesClient.DeleteTagValue(new DeleteTagValueRequest { Name = tagValue.Name }).PollUntilCompleted();
-                    }
-                    tagKeysClient.DeleteTagKey(new DeleteTagKeyRequest { Name = tagKey.Name }).PollUntilCompleted();
-                    deleted++;
-                }
-                catch (Exception)
-                {
-                    // Ignore keys still bound to active resources and continue cleaning others.
+                    staleKeys.Add(tagKey);
                 }
             }
+
+            if (staleKeys.Count == 0)
+            {
+                return;
+            }
+
+            var tasks = new List<Task>(staleKeys.Count);
+            foreach (TagKey staleKey in staleKeys)
+            {
+                tasks.Add(Task.Run(async () =>
+                {
+                    try
+                    {
+                        foreach (TagValue tagValue in tagValuesClient.ListTagValues(new ListTagValuesRequest { Parent = staleKey.Name }))
+                        {
+                            var op = await tagValuesClient.DeleteTagValueAsync(new DeleteTagValueRequest { Name = tagValue.Name });
+                            await op.PollUntilCompletedAsync();
+                        }
+                        var keyOp = await tagKeysClient.DeleteTagKeyAsync(new DeleteTagKeyRequest { Name = staleKey.Name });
+                        await keyOp.PollUntilCompletedAsync();
+                    }
+                    catch (Exception)
+                    {
+                        // Ignore keys still bound to active resources and continue cleaning others.
+                    }
+                }));
+            }
+
+            Task.WhenAny(Task.WhenAll(tasks), Task.Delay(TimeSpan.FromSeconds(30))).GetAwaiter().GetResult();
         }
         catch (Exception)
         {
