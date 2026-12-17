@@ -143,18 +143,20 @@ public class SecretManagerFixture : IDisposable, ICollectionFixture<SecretManage
         Client.DisableSecretVersion(version.SecretVersionName);
     }
 
-    public static void CleanupStaleTestTagKeys(string projectId, int maxToDelete = 50)
+    public static void CleanupStaleTestTagKeys(string projectId, int maxToDelete = 5)
     {
         TagKeysClient tagKeysClient = TagKeysClient.Create();
         TagValuesClient tagValuesClient = TagValuesClient.Create();
         DateTimeOffset cutoff = DateTimeOffset.UtcNow.AddHours(-2);
+        DateTimeOffset deadline = DateTimeOffset.UtcNow.AddSeconds(30);
         int deleted = 0;
+        int attempted = 0;
 
         try
         {
             foreach (TagKey tagKey in tagKeysClient.ListTagKeys(new ListTagKeysRequest { Parent = $"projects/{projectId}" }))
             {
-                if (deleted >= maxToDelete)
+                if (deleted >= maxToDelete || attempted >= 15 || DateTimeOffset.UtcNow >= deadline)
                 {
                     break;
                 }
@@ -165,6 +167,7 @@ public class SecretManagerFixture : IDisposable, ICollectionFixture<SecretManage
                     continue;
                 }
 
+                attempted++;
                 try
                 {
                     foreach (TagValue tagValue in tagValuesClient.ListTagValues(new ListTagValuesRequest { Parent = tagKey.Name }))
