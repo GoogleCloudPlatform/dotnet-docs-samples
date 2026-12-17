@@ -130,16 +130,23 @@ public class CreateRegionalSecretWithTagsTests
         string tagKeyShortName = $"test-key-{_fixture.RandomId()}";
         string tagValueShortName = $"test-value-{_fixture.RandomId()}";
 
-        CreateTagKeyAndValue(_fixture.ProjectId, tagKeyShortName, tagValueShortName);
+        SecretManagerFixture.CleanupStaleTestTagKeys(_fixture.ProjectId);
 
-        // Run the code sample.
-        Secret result = _sample.CreateRegionalSecretWithTags(
-          projectId: secretName.ProjectId, locationId: secretName.LocationId, secretId: secretName.SecretId, tagKeyName: _tagKeyName, tagValueName: _tagValueName);
+        try
+        {
+            CreateTagKeyAndValue(_fixture.ProjectId, tagKeyShortName, tagValueShortName);
 
-        // Assert that the secretId is equal to the expected value.
-        Assert.Equal(result.SecretName.SecretId, secretName.SecretId);
+            // Run the code sample.
+            Secret result = _sample.CreateRegionalSecretWithTags(
+              projectId: secretName.ProjectId, locationId: secretName.LocationId, secretId: secretName.SecretId, tagKeyName: _tagKeyName, tagValueName: _tagValueName);
 
-        _fixture.DeleteSecret(secretName);
-        CleanTagKeyandValue();
+            // Assert that the secretId is equal to the expected value.
+            Assert.Equal(result.SecretName.SecretId, secretName.SecretId);
+        }
+        finally
+        {
+            _fixture.DeleteSecret(secretName);
+            CleanTagKeyandValue();
+        }
     }
 }

@@ -13,6 +13,7 @@
 // the License.
 
 using Google.Api.Gax.ResourceNames;
+using Google.Cloud.ResourceManager.V3;
 using Google.Cloud.SecretManager.V1;
 using Google.Protobuf;
 using Google.Protobuf.WellKnownTypes;
@@ -140,5 +141,48 @@ public class SecretManagerFixture : IDisposable, ICollectionFixture<SecretManage
     public void DisableSecretVersion(SecretVersion version)
     {
         Client.DisableSecretVersion(version.SecretVersionName);
+    }
+
+    public static void CleanupStaleTestTagKeys(string projectId, int maxToDelete = 50)
+    {
+        TagKeysClient tagKeysClient = TagKeysClient.Create();
+        TagValuesClient tagValuesClient = TagValuesClient.Create();
+        DateTimeOffset cutoff = DateTimeOffset.UtcNow.AddHours(-2);
+        int deleted = 0;
+
+        try
+        {
+            foreach (TagKey tagKey in tagKeysClient.ListTagKeys(new ListTagKeysRequest { Parent = $"projects/{projectId}" }))
+            {
+                if (deleted >= maxToDelete)
+                {
+                    break;
+                }
+                if (!tagKey.ShortName.StartsWith("test-key-", StringComparison.Ordinal) ||
+                    tagKey.CreateTime == null ||
+                    tagKey.CreateTime.ToDateTimeOffset() >= cutoff)
+                {
+                    continue;
+                }
+
+                try
+                {
+                    foreach (TagValue tagValue in tagValuesClient.ListTagValues(new ListTagValuesRequest { Parent = tagKey.Name }))
+                    {
+                        tagValuesClient.DeleteTagValue(new DeleteTagValueRequest { Name = tagValue.Name }).PollUntilCompleted();
+                    }
+                    tagKeysClient.DeleteTagKey(new DeleteTagKeyRequest { Name = tagKey.Name }).PollUntilCompleted();
+                    deleted++;
+                }
+                catch (Exception)
+                {
+                    // Ignore keys still bound to active resources and continue cleaning others.
+                }
+            }
+        }
+        catch (Exception)
+        {
+            // Best-effort stale cleanup; do not mask test execution.
+        }
     }
 }
