@@ -129,16 +129,23 @@ public class CreateSecretWithTagsTests
         string tagKeyShortName = $"test-key-{_fixture.RandomId()}";
         string tagValueShortName = $"test-value-{_fixture.RandomId()}";
 
-        CreateTagKeyAndValue(_fixture.ProjectId, tagKeyShortName, tagValueShortName);
+        SecretManagerFixture.CleanupStaleTestTagKeys(_fixture.ProjectId);
 
-        // Create the secret with the specificed fields.
-        Secret result = _sample.CreateSecretWithTags(
-          projectId: secretName.ProjectId, secretId: secretName.SecretId, tagKeyName: _tagKeyName, tagValueName: _tagValueName);
+        try
+        {
+            CreateTagKeyAndValue(_fixture.ProjectId, tagKeyShortName, tagValueShortName);
 
-        // Assert that the secretId is same as expected.
-        Assert.Equal(result.SecretName.SecretId, secretName.SecretId);
+            // Create the secret with the specificed fields.
+            Secret result = _sample.CreateSecretWithTags(
+              projectId: secretName.ProjectId, secretId: secretName.SecretId, tagKeyName: _tagKeyName, tagValueName: _tagValueName);
 
-        _fixture.DeleteSecret(secretName);
-        CleanTagKeyandValue();
+            // Assert that the secretId is same as expected.
+            Assert.Equal(result.SecretName.SecretId, secretName.SecretId);
+        }
+        finally
+        {
+            _fixture.DeleteSecret(secretName);
+            CleanTagKeyandValue();
+        }
     }
 }
